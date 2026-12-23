@@ -9,8 +9,8 @@ function assertContinuing(){if(cancelTune)throw new Error('Подбор отме
 async function launchCandidate(name){
   if(await invoke('engine_scope')!=='off')throw new Error('Обнаружен работающий ЗАПРЕТ. Подбор прерван, чтобы не смешивать результаты.');
   await invoke('start',{name});
-  try { for(let i=0;i<12;i++){
-    await pause(650);
+  try { for(let i=0;i<30;i++){
+    await pause(600);
     const scope=await invoke('engine_scope');
     assertContinuing();if(scope==='managed')return;
     if(scope!=='off')throw new Error('Обнаружен сторонний процесс или недостаточно прав для проверки пути.');
@@ -18,8 +18,21 @@ async function launchCandidate(name){
   const timeout=new Error('Нет запуска winws за время ожидания.');timeout.skip=true;throw timeout;
   } catch(e){await stopTrial();throw e}
 }
+async function waitOff(){
+  for(let i=0;i<40;i++){
+    try{const live=await invoke('engine_live');if(!live.running&&!live.sessionActive)return true}catch(e){}
+    await pause(250);
+  }
+  return false;
+}
 async function stopTrial(){
-  await invoke('stop'); // Native job contains cmd.exe even if winws never appeared.
+  let last=null;
+  for(let i=0;i<4;i++){
+    try{await invoke('stop')}catch(e){last=e}
+    try{const live=await invoke('engine_live');if(!live.running&&!live.sessionActive)return}catch(e){last=e}
+    await pause(350);
+  }
+  throw last||new Error('Не удалось остановить тестовый запуск.');
 }
 async function tune(){
   if(tuning||busy||changing||checking){toast('Дождитесь завершения текущей операции');return}
@@ -29,7 +42,15 @@ async function tune(){
   try{
     if(native)await sync();
     if(!choices.length)throw new Error('Сначала установите пакет в настройках.');
-    if(native&&(on||service==='Запущена'))throw new Error('Перед первым подбором остановите ЗАПРЕТ или службу. Подбор не останавливает уже работающие процессы.');
+    if(native){
+      const live=await invoke('engine_live');
+      if(live.running||live.sessionActive){
+        tuneNote('Останавливаем текущий ЗАПРЕТ…');
+        await invoke('stop');
+        if(!(await waitOff()))throw new Error('Текущий движок не остановился. Закройте окно zapret вручную и повторите подбор.');
+        await sync();
+      }
+    }
     const candidates=[...new Set([...(choices.includes(strategy)?[strategy]:[]),...choices])];
     let best=null;
     for(const [i,name] of candidates.entries()){
@@ -64,6 +85,6 @@ $('smart-run').onclick=()=>{
   if(checking||changing||busy){toast('Дождитесь завершения текущей операции');return}
   if(!native){tune();return}
   if(!choices.length){go(1);toast('Установите пакет перед подбором');return}
-  modal('<h2>Подобрать конфиг?</h2><p>Клиент по очереди запустит конфиги установленного пакета и проверит Discord, YouTube и GitHub. Для запуска нужен клиент с правами администратора. При равной доступности останется профиль с меньшей средней HTTPS-задержкой.</p><p>Перед началом остановите активный ЗАПРЕТ и службу Zapret.</p><button class="primary" id="begin-tune">Начать проверку</button>');
+  modal('<h2>Подобрать конфиг?</h2><p>Клиент по очереди запустит конфиги установленного пакета и проверит Discord, YouTube и GitHub. При равной доступности останется профиль с меньшей средней HTTPS-задержкой.</p><p>Работающий ЗАПРЕТ или служба zapret будут остановлены автоматически перед началом проверки.</p><button class="primary" id="begin-tune">Начать проверку</button>');
   $('begin-tune').onclick=()=>{$('dialog').close();tune()};
 };
