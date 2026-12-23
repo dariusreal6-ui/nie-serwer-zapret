@@ -69,7 +69,7 @@ async function tune(){
     }
     assertContinuing();if(!best||!best.score)throw new Error('Ни один сервис не ответил. Выбор конфига не изменён.');
     if(native&&!trial){await launchCandidate(best.name);trial=true;await pause(800);assertContinuing()}
-    strategy=best.name;on=true;lat=best.times;put('strategy',strategy);if(!native)put('on','1');applied=true;
+    strategy=best.name;on=true;lat=best.times;put('strategy',strategy);lastGood=strategy;put('lastGood',strategy);if(!native)put('on','1');applied=true;
     const message=`${native?'Выбрана':'Демо: выбрана'} ${strategy} · доступны ${best.score} из ${sites.length} · ${Math.round(best.mean)} мс в среднем`;
     tuneNote(message);event('SUCCESS',message);
   }catch(e){
