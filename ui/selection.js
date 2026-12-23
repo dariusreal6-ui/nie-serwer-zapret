@@ -38,7 +38,7 @@ async function stopTrial(){
 }
 async function tune(){
   if(tuning||busy||changing||checking){toast('Дождитесь завершения текущей операции');return}
-  tuning=true;cancelTune=false;
+  tuning=true;cancelTune=false;event('INFO','Автоподбор конфигов запущен.');
   const original=strategy,oldLat=lat.slice(),wasOn=on;let trial=false,applied=false,started=false;
   $('smart-run').textContent='Отменить';render();
   try{
@@ -87,6 +87,5 @@ $('smart-run').onclick=()=>{
   if(checking||changing||busy){toast('Дождитесь завершения текущей операции');return}
   if(!native){tune();return}
   if(!choices.length){go(1);toast('Установите пакет перед подбором');return}
-  modal('<h2>Подобрать конфиг?</h2><p>Клиент по очереди запустит конфиги установленного пакета и проверит Discord, YouTube и GitHub. При равной доступности останется профиль с меньшей средней HTTPS-задержкой.</p><p>Работающий ЗАПРЕТ или служба zapret будут остановлены автоматически перед началом проверки.</p><button class="primary" id="begin-tune">Начать проверку</button>');
-  $('begin-tune').onclick=()=>{$('dialog').close();tune()};
+  tune();
 };
