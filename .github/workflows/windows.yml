@@ -1,0 +1,95 @@
+name: Windows portable ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select stable Rust MSVC
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          rustup default stable-x86_64-pc-windows-msvc
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: x86_64-pc-windows-msvc
+
+      - name: Build Windows client
+        shell: pwsh
+        run: ./build-portable.ps1
+
+      - name: Test BAT process cleanup (Windows)
+        shell: pwsh
+        run: cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --release --features custom-protocol
+
+      - name: Verify ZIP contents
+        shell: pwsh
+        run: |
+          $zip = 'release/Nie-serwer-zapret-Windows-x64.zip'
+          if (-not (Test-Path $zip)) { throw "ZIP not found: $zip" }
+          $exe = Get-Item 'release/portable/Nie serwer zapret.exe'
+          if ($exe.Length -lt 1MB) { throw "EXE looks too small: $($exe.Length) bytes" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip)).Entries | ForEach-Object { "$($_.FullName)  $($_.Length)" }
+          (Get-FileHash $zip -Algorithm SHA256).Hash | Tee-Object -FilePath release/SHA256.txt
+
+      # GitHub always wraps an artifact into a ZIP, so the artifact holds the
+      # EXE + README directly (no ZIP inside ZIP).
+      - name: Upload portable app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nie-serwer-zapret-Windows-x64
+          path: release/portable/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload release ZIP (for tagged releases)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: |
+            release/Nie-serwer-zapret-Windows-x64.zip
+            release/SHA256.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: portable
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-zip
+          path: out
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/Nie-serwer-zapret-Windows-x64.zip
+            out/SHA256.txt
+          generate_release_notes: true

@@ -1,0 +1,15 @@
+[package]
+name="zapret-control"
+version="1.0.0"
+edition="2021"
+[features]
+custom-protocol=["tauri/custom-protocol"]
+[build-dependencies]
+tauri-build="2"
+[dependencies]
+tauri={version="2",features=["tray-icon"]}
+serde_json="1"
+reqwest={version="0.12",features=["json","blocking"]}
+zip={version="2",default-features=false,features=["deflate"]}
+sha2="0.10"
+windows-sys={version="0.59",features=["Win32_Foundation","Win32_Security","Win32_System_Diagnostics_ToolHelp","Win32_System_JobObjects","Win32_System_Threading","Win32_UI_Shell"]}
