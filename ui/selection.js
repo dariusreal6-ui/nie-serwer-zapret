@@ -1,6 +1,8 @@
 'use strict';
-function applyTheme(value){const name=value==='dark'?'dark':'iris';document.documentElement.dataset.theme=name;$('theme').value=name;put('theme',name);render()}
-applyTheme(get('theme','iris'));
+const eyeSrc={martwy:'images/eye.jpg',classic:'images/eye-classic.png',dark:'images/eye-dark.png'};
+function setEye(name){const want=eyeSrc[name]||eyeSrc.martwy;document.querySelectorAll('img.eye-icon').forEach(i=>{if(!(i.getAttribute('src')||'').endsWith(want))i.src=want})}
+function applyTheme(value){const name=themeOrder.includes(value)?value:'martwy';document.documentElement.dataset.theme=name;$('theme').value=name;put('theme',name);setEye(name);render()}
+(function(){let v=get('theme',null);if(get('themeScheme','0')!=='1'){v=v==='iris'?'martwy':v==='dark'?'classic':v;put('themeScheme','1');if(v)put('theme',v)}applyTheme(v||'martwy')})();
 $('theme').onchange=e=>applyTheme(e.target.value);
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let cancelTune=false;
