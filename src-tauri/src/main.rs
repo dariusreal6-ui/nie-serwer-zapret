@@ -29,4 +29,51 @@ fn strategy_name(s:&str)->bool{s.to_lowercase().starts_with("general")&&s.to_low
 #[tauri::command] async fn update(app:AppHandle)->R<String>{tauri::async_runtime::spawn_blocking(move||{let _lock=UPDATE.try_lock().map_err(|_|"Проверка уже выполняется".to_string())?;let c=reqwest::blocking::Client::builder().timeout(Duration::from_secs(120)).user_agent("Zapret-Control/1.0").build().map_err(err)?;let rel:Value=c.get("https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest").send().map_err(err)?.error_for_status().map_err(err)?.json().map_err(err)?;let v=rel["tag_name"].as_str().filter(|s|valid(s)).ok_or("Некорректный тег релиза")?;if v==tag(&app)&&root(&app).is_ok(){return Ok(v.to_owned())}let asset=rel["assets"].as_array().ok_or("Нет файлов релиза")?.iter().find(|a|a["name"].as_str().is_some_and(|s|s.starts_with("zapret-discord-youtube")&&s.ends_with(".zip"))).ok_or("ZIP-пакет не найден")?;let url=asset["browser_download_url"].as_str().ok_or("Нет URL")?;if !url.to_lowercase().starts_with("https://github.com/flowseal/zapret-discord-youtube/releases/download/"){return Err("Неизвестный источник пакета".into())}let digest=asset["digest"].as_str().and_then(|d|d.strip_prefix("sha256:")).ok_or("Релиз без контрольной суммы GitHub")?;let mut buf=Vec::new();c.get(url).send().map_err(err)?.error_for_status().map_err(err)?.take(64*1024*1024+1).read_to_end(&mut buf).map_err(err)?;if buf.len()>64*1024*1024||format!("{:x}",Sha256::digest(&buf))!=digest{return Err("Проверка архива не пройдена".into())}let base=home(&app)?;let tmp=base.join(".staging");if tmp.exists(){fs::remove_dir_all(&tmp).map_err(err)?}fs::create_dir_all(&tmp).map_err(err)?;let mut z=zip::ZipArchive::new(io::Cursor::new(buf)).map_err(err)?;let mut total=0u64;for i in 0..z.len(){let mut f=z.by_index(i).map_err(err)?;let path=f.enclosed_name().ok_or("Небезопасный путь в архиве")?;if path.to_string_lossy().contains(':'){return Err("Недопустимое имя файла".into())}let out=tmp.join(path);if f.is_dir(){fs::create_dir_all(out).map_err(err)?;continue}total=total.checked_add(f.size()).ok_or("Размер архива")?;if total>256*1024*1024{return Err("Архив слишком большой".into())}fs::create_dir_all(out.parent().ok_or("Путь")?).map_err(err)?;io::copy(&mut f,&mut fs::File::create(out).map_err(err)?).map_err(err)?;}if !base.join(v).exists(){fs::rename(&tmp,base.join(v)).map_err(err)?}fs::write(base.join("current.new"),v).map_err(err)?;fs::rename(base.join("current.new"),base.join("current")).map_err(err)?;Ok(v.to_owned())}).await.map_err(err)?}
 #[tauri::command] fn manager(app:AppHandle)->R<()>{let dir=root(&app)?;if !dir.join("service.bat").is_file(){return Err("В пакете нет service.bat".into())}system("cmd.exe").creation_flags(0x10).current_dir(dir).args(["/D","/C","call service.bat"]).spawn().map_err(err)?;Ok(())}
 #[tauri::command]fn repository()->R<()>{system("rundll32.exe").args(["url.dll,FileProtocolHandler","https://github.com/Flowseal/zapret-discord-youtube"]).spawn().map_err(err)?;Ok(())}
-fn main(){tauri::Builder::default().setup(|app|{let show=MenuItem::with_id(app,"show","Открыть панель",true,None::<&str>)?;let exit=MenuItem::with_id(app,"exit","Выход",true,None::<&str>)?;let menu=Menu::with_items(app,&[&show,&exit])?;let icon=app.default_window_icon().expect("Missing application icon").clone();TrayIconBuilder::new().icon(icon).tooltip("Nie serwer zapret").menu(&menu).on_menu_event(|a,e|match e.id.as_ref(){"exit"=>a.exit(0),"show"=>if let Some(w)=a.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();},_=>{}}).build(app)?;Ok(())}).on_window_event(|w,e|{if let tauri::WindowEvent::CloseRequested{api,..}=e{api.prevent_close();let _=w.hide();}}).invoke_handler(tauri::generate_handler![status,start,stop,probe,update,repository,manager,engine_scope,engine_live,flush_dns]).run(tauri::generate_context!()).expect("Tauri runtime failed");}
+const SHELL_REPO:&str="dariusreal6-ui/nie-serwer-zapret";
+fn ver_tuple(s:&str)->Option<(u64,u64,u64)>{let core=s.trim();let core=core.strip_prefix(|c:char|c=='v'||c=='V').unwrap_or(core);let core=core.split(|c:char|c=='-'||c=='+').next().unwrap_or("");let p:Vec<u64>=core.split('.').map(|x|x.parse::<u64>().ok()).collect::<Option<Vec<_>>>()?;if p.len()<3{return None}Some((p[0],p[1],p[2]))}
+fn shell_release()->R<Value>{
+    let c=reqwest::blocking::Client::builder().timeout(Duration::from_secs(20)).user_agent("Zapret-Control/1.0").build().map_err(err)?;
+    let r=c.get(format!("https://api.github.com/repos/{}/releases/latest",SHELL_REPO)).header("Accept","application/vnd.github+json").send().map_err(|e|format!("Не удалось связаться с GitHub: {e}"))?;
+    let code=r.status().as_u16();
+    if code==404{return Err("Релизы оболочки недоступны (404). Проверьте, что репозиторий с обновлениями публичный.".into())}
+    if code==403{return Err("GitHub временно ограничил число запросов. Попробуйте позже.".into())}
+    let rel:Value=r.error_for_status().map_err(err)?.json().map_err(err)?;
+    let tag=rel["tag_name"].as_str().ok_or("GitHub не вернул тег релиза")?;
+    let latest=tag.trim_start_matches(|c:char|c=='v'||c=='V').to_string();
+    let current=env!("CARGO_PKG_VERSION").to_string();
+    let available=match(ver_tuple(&latest),ver_tuple(&current)){(Some(l),Some(cu))=>l>cu,_=>false};
+    let asset=rel["assets"].as_array().and_then(|a|a.iter().find(|x|x["name"].as_str().is_some_and(|n|n.ends_with("-Windows-x64.zip"))));
+    Ok(json!({"current":current,"latest":latest,"available":available,"url":asset.and_then(|a|a["browser_download_url"].as_str()),"digest":asset.and_then(|a|a["digest"].as_str()).and_then(|d|d.strip_prefix("sha256:")),"size":asset.and_then(|a|a["size"].as_u64()).unwrap_or(0)}))
+}
+#[tauri::command] fn shell_version()->String{env!("CARGO_PKG_VERSION").to_string()}
+#[tauri::command] async fn shell_check()->R<Value>{tauri::async_runtime::spawn_blocking(shell_release).await.map_err(err)?}
+#[tauri::command] async fn shell_install(app:AppHandle)->R<String>{tauri::async_runtime::spawn_blocking(move||->R<String>{
+    let info=shell_release()?;
+    if info["available"].as_bool()!=Some(true){return Err("Установлена последняя версия клиента.".into())}
+    let latest=info["latest"].as_str().unwrap_or("new").to_string();
+    let url=info["url"].as_str().ok_or("В релизе нет ZIP для Windows x64")?.to_string();
+    if !url.starts_with(&format!("https://github.com/{}/releases/download/",SHELL_REPO)){return Err("Неизвестный источник обновления".into())}
+    let digest=info["digest"].as_str().ok_or("В релизе нет контрольной суммы GitHub")?.to_string();
+    let c=reqwest::blocking::Client::builder().timeout(Duration::from_secs(300)).user_agent("Zapret-Control/1.0").build().map_err(err)?;
+    let mut buf=Vec::new();
+    c.get(&url).send().map_err(err)?.error_for_status().map_err(err)?.take(64*1024*1024+1).read_to_end(&mut buf).map_err(err)?;
+    if buf.len()>64*1024*1024||format!("{:x}",Sha256::digest(&buf))!=digest{return Err("Контрольная сумма обновления не совпала.".into())}
+    let mut z=zip::ZipArchive::new(io::Cursor::new(buf)).map_err(err)?;
+    let mut exe:Option<Vec<u8>>=None;
+    for i in 0..z.len(){let mut f=z.by_index(i).map_err(err)?;let name=f.enclosed_name().ok_or("Небезопасный путь в архиве")?.to_string_lossy().to_string();if name.eq_ignore_ascii_case("Nie serwer zapret.exe"){if f.size()>64*1024*1024{return Err("EXE в архиве слишком большой".into())}let mut b=Vec::new();f.read_to_end(&mut b).map_err(err)?;exe=Some(b);break}}
+    let exe=exe.ok_or("В архиве обновления нет файла приложения")?;
+    let current=std::env::current_exe().map_err(err)?;
+    let saved=home(&app)?.join("shell");fs::create_dir_all(&saved).map_err(err)?;
+    let staged=saved.join(format!("Nie-serwer-zapret-{}.exe",latest));
+    fs::write(&staged,&exe).map_err(err)?;
+    let _=stop_engine();
+    let mut old_name=current.as_os_str().to_os_string();old_name.push(".old");let old=PathBuf::from(old_name);
+    if old.exists(){let _=fs::remove_file(&old);}
+    if fs::rename(&current,&old).is_err(){let _=fs::remove_file(&staged);return Err("Не удалось заменить EXE: папка с приложением защищена от записи. Скачайте ZIP из релиза и замените файл вручную.".into())}
+    if let Err(e)=fs::copy(&staged,&current){let _=fs::rename(&old,&current);let _=fs::remove_file(&staged);return Err(format!("Не удалось записать новую версию: {e}"))}
+    let _=fs::remove_file(&staged);
+    if let Err(e)=Command::new(&current).spawn(){let _=fs::rename(&old,&current);return Err(format!("Не удалось перезапустить приложение: {e}"))}
+    app.exit(0);
+    Ok(format!("Обновление {latest} установлено, приложение перезапускается."))
+}).await.map_err(err)?}
+fn main(){tauri::Builder::default().setup(|app|{let show=MenuItem::with_id(app,"show","Открыть панель",true,None::<&str>)?;let exit=MenuItem::with_id(app,"exit","Выход",true,None::<&str>)?;let menu=Menu::with_items(app,&[&show,&exit])?;let icon=app.default_window_icon().expect("Missing application icon").clone();TrayIconBuilder::new().icon(icon).tooltip("Nie serwer zapret").menu(&menu).on_menu_event(|a,e|match e.id.as_ref(){"exit"=>a.exit(0),"show"=>if let Some(w)=a.get_webview_window("main"){let _=w.show();let _=w.unminimize();let _=w.set_focus();},_=>{}}).build(app)?;Ok(())}).on_window_event(|w,e|{if let tauri::WindowEvent::CloseRequested{api,..}=e{api.prevent_close();let _=w.hide();}}).invoke_handler(tauri::generate_handler![status,start,stop,probe,update,repository,manager,engine_scope,engine_live,flush_dns,shell_version,shell_check,shell_install]).run(tauri::generate_context!()).expect("Tauri runtime failed");}
