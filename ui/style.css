@@ -6,6 +6,7 @@
 #other .detail h2{margin:5px 0 4px;font-size:15px}
 #other .detail p{font-size:11px;line-height:1.45;margin:5px 0}
 #other .detail button{margin:5px 5px 0 0;padding:5px 9px;font-size:11px}
+.setrow{display:flex;align-items:center;gap:8px;margin-top:8px}.setrow label{font-size:11px;color:var(--muted);white-space:nowrap}.setrow select{margin:0;flex:1;min-width:0;width:auto;padding:4px 6px;font-size:11px;border-radius:5px}.setrow select option{background:#17161b}
 .alpha-row{display:flex;align-items:center;gap:10px;margin-top:10px}
 .alpha-row input[type=range]{flex:1;min-width:0;accent-color:var(--violet);height:18px}
 .alpha-row output{font:12px monospace;color:var(--muted);min-width:40px;text-align:right}
@@ -66,6 +67,9 @@ html[data-fade="1"] .client{visibility:hidden}
   #other .detail h2{flex:1 1 auto;margin:0;font-size:14px}
   #other .detail button{margin:0;padding:4px 7px;font-size:10px}
   .alpha-row{margin-top:0;flex:1 1 100%}
+  .setrow{margin:0;flex:1 1 100%;gap:6px}
+  .setrow label{font-size:10px}
+  .setrow select{padding:2px 5px;font-size:10px}
 }
 @media(max-width:440px){
   main{padding-inline:10px}
